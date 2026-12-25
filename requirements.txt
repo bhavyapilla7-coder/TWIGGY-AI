@@ -1,0 +1,7 @@
+fastapi
+uvicorn
+pandas
+openai
+mcp
+python-dotenv
+ollama
