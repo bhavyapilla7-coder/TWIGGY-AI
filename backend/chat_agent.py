@@ -7,7 +7,9 @@ from backend.dish_agent import recommend_dishes
 from backend.cart import (
     add_to_cart,
     view_cart,
-    get_cart_summary
+    get_cart_summary,
+    remove_from_cart,
+    update_cart_quantity
 )
 
 from backend.orders import (
@@ -256,13 +258,10 @@ def update_dish_filters(query, filters):
 
     query = query.lower().strip()
 
-    # -----------------------------------------------------
-    # DISH
-    # -----------------------------------------------------
-
     detected_dish = detect_dish(query)
 
     if detected_dish:
+
         filters["dish"] = detected_dish
         filters["category"] = None
 
@@ -271,12 +270,11 @@ def update_dish_filters(query, filters):
         detected_category = detect_category(query)
 
         if detected_category:
+
             filters["category"] = detected_category
             filters["dish"] = None
 
-    # -----------------------------------------------------
     # DIET
-    # -----------------------------------------------------
 
     if re.search(
         r"\b(non-vegetarian|non vegetarian|non-veg|non veg|nonveg)\b",
@@ -306,18 +304,15 @@ def update_dish_filters(query, filters):
 
         filters["veg_type"] = "veg"
 
-    # -----------------------------------------------------
     # CITY
-    # -----------------------------------------------------
 
     detected_city = detect_city(query)
 
     if detected_city:
+
         filters["city"] = detected_city
 
-    # -----------------------------------------------------
     # PRICE REMOVAL
-    # -----------------------------------------------------
 
     remove_price = re.search(
         r"\b(without (?:a )?(?:price )?limit|"
@@ -370,9 +365,7 @@ def update_dish_filters(query, filters):
                 else "within"
             )
 
-    # -----------------------------------------------------
     # CUISINE
-    # -----------------------------------------------------
 
     cuisines = [
         "south indian",
@@ -386,26 +379,23 @@ def update_dish_filters(query, filters):
     for cuisine in cuisines:
 
         if cuisine in query:
+
             filters["cuisine"] = cuisine
             break
 
-    # -----------------------------------------------------
     # VEGAN
-    # -----------------------------------------------------
 
     if re.search(r"\bvegan\b", query):
+
         filters["vegan"] = True
 
-    # -----------------------------------------------------
     # JAIN
-    # -----------------------------------------------------
 
     if re.search(r"\bjain\b", query):
+
         filters["jain"] = True
 
-    # -----------------------------------------------------
     # ALLERGENS
-    # -----------------------------------------------------
 
     if re.search(
         r"\b(without|avoid|allergic|allergy|"
@@ -416,9 +406,7 @@ def update_dish_filters(query, filters):
 
         filters["allergen_query"] = query
 
-    # -----------------------------------------------------
     # RESTAURANT
-    # -----------------------------------------------------
 
     restaurant_match = re.search(
         r"\bfrom\s+(.+?)(?=\s+(?:under|below|within|"
@@ -432,9 +420,7 @@ def update_dish_filters(query, filters):
             restaurant_match.group(1).strip()
         )
 
-    # -----------------------------------------------------
     # SPICE
-    # -----------------------------------------------------
 
     if re.search(
         r"\b(spice|spicy|mild|mildly)\b",
@@ -443,9 +429,7 @@ def update_dish_filters(query, filters):
 
         filters["spice_query"] = query
 
-    # -----------------------------------------------------
     # PREPARATION TIME
-    # -----------------------------------------------------
 
     if re.search(
         r"\b(minutes?|quick|quickly|fast)\b",
@@ -454,9 +438,7 @@ def update_dish_filters(query, filters):
 
         filters["prep_query"] = query
 
-    # -----------------------------------------------------
     # RATING
-    # -----------------------------------------------------
 
     if re.search(
         r"\b(rating|rated|stars?)\b",
@@ -465,9 +447,7 @@ def update_dish_filters(query, filters):
 
         filters["rating_query"] = query
 
-    # -----------------------------------------------------
     # DESSERT
-    # -----------------------------------------------------
 
     if re.search(
         r"\b(dessert|desserts|sweet|sweets)\b",
@@ -476,9 +456,7 @@ def update_dish_filters(query, filters):
 
         filters["dessert"] = True
 
-    # -----------------------------------------------------
     # SORTING
-    # -----------------------------------------------------
 
     if re.search(
         r"\b(cheapest|lowest price|affordable|cheaper)\b",
@@ -507,27 +485,35 @@ def build_dish_query(filters):
     parts = []
 
     if filters["dish"]:
+
         parts.append(filters["dish"])
 
     elif filters["category"]:
+
         parts.append(filters["category"])
 
     if filters["veg_type"] == "nonveg":
+
         parts.append("non-vegetarian")
 
     elif filters["veg_type"] == "veg":
+
         parts.append("vegetarian")
 
     if filters["vegan"]:
+
         parts.append("vegan")
 
     if filters["jain"]:
+
         parts.append("jain")
 
     if filters["city"]:
+
         parts.append("in " + filters["city"])
 
     if filters["cuisine"]:
+
         parts.append(filters["cuisine"])
 
     if filters["max_price"] is not None:
@@ -545,24 +531,31 @@ def build_dish_query(filters):
             )
 
     if filters["allergen_query"]:
+
         parts.append(filters["allergen_query"])
 
     if filters["restaurant_query"]:
+
         parts.append("from " + filters["restaurant_query"])
 
     if filters["spice_query"]:
+
         parts.append(filters["spice_query"])
 
     if filters["prep_query"]:
+
         parts.append(filters["prep_query"])
 
     if filters["rating_query"]:
+
         parts.append(filters["rating_query"])
 
     if filters["dessert"]:
+
         parts.append("dessert")
 
     if filters["sorting"]:
+
         parts.append(filters["sorting"])
 
     return " ".join(parts)
@@ -578,7 +571,6 @@ def get_dish_recommendations(query, followup=False):
     global last_dish_filters
     global last_recommended_dishes
 
-    # New search starts a fresh filter state.
     if not followup or last_dish_filters is None:
 
         filters = create_empty_filters()
@@ -587,17 +579,15 @@ def get_dish_recommendations(query, followup=False):
 
         filters = last_dish_filters.copy()
 
-    # Update only the filters mentioned in the latest message.
     filters = update_dish_filters(
         query,
         filters
     )
 
-    # Build a clean query from the current filters.
-    # Never concatenate the previous raw query.
     clean_query = build_dish_query(filters)
 
     if not clean_query:
+
         clean_query = query
 
     results = recommend_dishes(clean_query)
@@ -641,6 +631,7 @@ def find_dish_by_name(query):
         ).strip()
 
         if dish_name and dish_name.lower() in query_lower:
+
             exact_matches.append(dish)
 
     if exact_matches:
@@ -653,6 +644,7 @@ def find_dish_by_name(query):
         exact_matches = list(unique.values())
 
         if len(exact_matches) == 1:
+
             return exact_matches[0], []
 
         restaurant_matches = [
@@ -663,6 +655,7 @@ def find_dish_by_name(query):
         ]
 
         if len(restaurant_matches) == 1:
+
             return restaurant_matches[0], []
 
         return None, exact_matches
@@ -676,6 +669,7 @@ def find_dish_by_name(query):
         )
 
         if dish_name and dish_name in normalized_query:
+
             matching_dishes.append(dish)
 
     if matching_dishes:
@@ -688,6 +682,7 @@ def find_dish_by_name(query):
         matching_dishes = list(unique.values())
 
         if len(matching_dishes) == 1:
+
             return matching_dishes[0], []
 
         restaurant_matches = [
@@ -698,6 +693,7 @@ def find_dish_by_name(query):
         ]
 
         if len(restaurant_matches) == 1:
+
             return restaurant_matches[0], []
 
         return None, matching_dishes
@@ -744,6 +740,7 @@ def find_dish_by_name(query):
     exact_matches = list(unique.values())
 
     if len(exact_matches) == 1:
+
         return exact_matches[0], []
 
     if exact_matches:
@@ -756,6 +753,7 @@ def find_dish_by_name(query):
         ]
 
         if len(restaurant_matches) == 1:
+
             return restaurant_matches[0], []
 
         return None, exact_matches
@@ -799,7 +797,36 @@ def process_cart_addition(dish_id, dish_name, quantity):
 
 
 # =========================================================
-# 11. MAIN CHAT FUNCTION
+# 11. FIND CART ITEM BY NAME
+# =========================================================
+
+def find_cart_item(query):
+
+    normalized_query = normalize_name(query)
+
+    cart_items = view_cart()
+
+    matches = []
+
+    for item in cart_items:
+
+        item_name = normalize_name(
+            item.get("name", "")
+        )
+
+        if item_name and item_name in normalized_query:
+
+            matches.append(item)
+
+    if len(matches) == 1:
+
+        return matches[0]
+
+    return None
+
+
+# =========================================================
+# 12. MAIN CHAT FUNCTION
 # =========================================================
 
 def chat_with_twiggy(query: str):
@@ -835,7 +862,10 @@ def chat_with_twiggy(query: str):
             pending_cart_dish_name = None
 
             return {
-                "message": "Okay! I cancelled adding that dish to your cart."
+                "message": (
+                    "Okay! I cancelled adding that dish "
+                    "to your cart."
+                )
             }
 
         quantity_match = re.fullmatch(
@@ -1022,11 +1052,184 @@ def chat_with_twiggy(query: str):
         "show my cart" in query
         or "view cart" in query
         or query == "cart"
+        or "what is in my cart" in query
+        or "what's in my cart" in query
+        or "items in my cart" in query
     ):
 
         return {
             "message": "Here is your cart!",
             "items": view_cart()
+        }
+
+    # =====================================================
+    # REMOVE OR UPDATE CART ITEMS
+    # =====================================================
+
+    cart_modification = bool(
+        re.search(
+            r"\b(remove|delete|update|change|"
+            r"decrease|reduce|increase)\b",
+            query
+        )
+        and (
+            "cart" in query
+            or "from my cart" in query
+            or "from cart" in query
+        )
+    )
+
+    if cart_modification:
+
+        item = find_cart_item(query)
+
+        if item is None:
+
+            return {
+                "message": (
+                    "I couldn't identify that item in your cart. "
+                    "Please check your cart and try again."
+                )
+            }
+
+        item_id = item.get("item_id")
+
+        current_quantity = int(
+            item.get("quantity", 0)
+        )
+
+        item_name = item.get("name", "item")
+
+        # REMOVE ONE ITEM
+
+        remove_one = bool(
+            re.search(
+                r"\b(remove|delete)\s+(one|1)\b",
+                query
+            )
+        )
+
+        # REMOVE ENTIRE ITEM
+
+        remove_all = bool(
+            re.search(
+                r"\b(remove|delete)\b",
+                query
+            )
+            and not remove_one
+        )
+
+        if remove_one:
+
+            if current_quantity <= 1:
+
+                result = remove_from_cart(item_id)
+
+            else:
+
+                result = update_cart_quantity(
+                    item_id,
+                    current_quantity - 1
+                )
+
+            return {
+                "message": (
+                    f"Removed one {item_name} from your cart."
+                ),
+                "cart": view_cart()
+            }
+
+        if remove_all:
+
+            result = remove_from_cart(item_id)
+
+            return {
+                "message": (
+                    f"Removed {item_name} from your cart."
+                ),
+                "cart": view_cart()
+            }
+
+        # SET QUANTITY
+
+        quantity_match = re.search(
+            r"\b(?:to|quantity)\s+(\d+)\b",
+            query
+        )
+
+        if quantity_match:
+
+            new_quantity = int(
+                quantity_match.group(1)
+            )
+
+            if new_quantity <= 0:
+
+                return {
+                    "message": (
+                        "Quantity must be greater than zero. "
+                        "Use remove to delete the item."
+                    )
+                }
+
+            result = update_cart_quantity(
+                item_id,
+                new_quantity
+            )
+
+            return {
+                "message": (
+                    f"Updated {item_name} quantity "
+                    f"to {new_quantity}."
+                ),
+                "cart": view_cart()
+            }
+
+        # INCREASE OR DECREASE BY ONE
+
+        if re.search(r"\b(increase)\b", query):
+
+            new_quantity = current_quantity + 1
+
+            result = update_cart_quantity(
+                item_id,
+                new_quantity
+            )
+
+            return {
+                "message": (
+                    f"Increased {item_name} quantity "
+                    f"to {new_quantity}."
+                ),
+                "cart": view_cart()
+            }
+
+        if re.search(r"\b(decrease|reduce)\b", query):
+
+            if current_quantity <= 1:
+
+                result = remove_from_cart(item_id)
+
+            else:
+
+                result = update_cart_quantity(
+                    item_id,
+                    current_quantity - 1
+                )
+
+            return {
+                "message": (
+                    f"Decreased {item_name} quantity."
+                ),
+                "cart": view_cart()
+            }
+
+        return {
+            "message": (
+                "Please specify whether you want to remove "
+                "one item, remove the entire item, or change "
+                "its quantity."
+            )
         }
 
     # =====================================================
@@ -1136,8 +1339,9 @@ def chat_with_twiggy(query: str):
                 "4. Find vegetarian and Jain-friendly dishes.\n"
                 "5. Check listed allergen information.\n"
                 "6. Add food to your cart.\n"
-                "7. Preview and confirm orders.\n"
-                "8. Track orders and view order history."
+                "7. Remove items and update quantities.\n"
+                "8. Preview and confirm orders.\n"
+                "9. Track orders and view order history."
             )
         }
 
@@ -1168,6 +1372,7 @@ def chat_with_twiggy(query: str):
         results = recommend_food(query)
 
         if isinstance(results, dict):
+
             return results
 
         safe_results = [
@@ -1236,7 +1441,6 @@ def chat_with_twiggy(query: str):
         or followup
     ):
 
-        # Explicit new searches reset old filters.
         new_search = bool(
             re.match(
                 r"^(find|search for|look for)\b",
