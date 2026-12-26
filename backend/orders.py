@@ -1,4 +1,19 @@
+import sqlite3
+
 from backend.database import get_connection
+
+
+# Single-user demo: stores the current preview and confirmation state.
+_pending_order_preview = None
+_pending_large_order_confirmation = False
+
+
+def _get_cart_snapshot(cart):
+    """Create a consistent snapshot of cart item IDs and quantities."""
+    return sorted(
+        (item["item_id"], item["quantity"])
+        for item in cart
+    )
 
 
 def place_order(cart):
@@ -10,7 +25,56 @@ def place_order(cart):
     cursor = connection.cursor()
 
     try:
-        # Create a new order
+        order_items = []
+        total = 0
+
+        # Validate every item before creating the order.
+        for item in cart:
+
+            dish_id = item["item_id"]
+            quantity = item["quantity"]
+
+            if not isinstance(quantity, int) or quantity <= 0:
+                raise ValueError("Quantity must be a positive integer.")
+
+            cursor.execute("""
+                SELECT
+                    d.id,
+                    d.name,
+                    d.price,
+                    d.restaurant_id,
+                    r.name AS restaurant_name,
+                    r.is_open
+                FROM dishes d
+                JOIN restaurants r
+                    ON d.restaurant_id = r.id
+                WHERE d.id = ?
+            """, (dish_id,))
+
+            dish = cursor.fetchone()
+
+            if dish is None:
+                raise ValueError(f"Dish {dish_id} not found.")
+
+            if not dish["is_open"]:
+                raise ValueError(
+                    f"{dish['restaurant_name']} is currently closed. "
+                    "This order cannot be placed."
+                )
+
+            item_total = dish["price"] * quantity
+            total += item_total
+
+            order_items.append({
+                "dish_id": dish_id,
+                "dish_name": dish["name"],
+                "restaurant_name": dish["restaurant_name"],
+                "price": dish["price"],
+                "quantity": quantity,
+                "item_total": item_total
+            })
+
+        # Create the order only after all items are validated.
         cursor.execute(
             "INSERT INTO orders (status) VALUES (?)",
             ("Order placed",)
@@ -18,51 +82,35 @@ def place_order(cart):
 
         order_id = cursor.lastrowid
 
-        order_items = []
-
-        # Save every cart item
-        for item in cart:
-
-            dish_id = item["item_id"]
-            quantity = item["quantity"]
-
-            if quantity <= 0:
-                raise ValueError("Quantity must be positive")
-
-            cursor.execute(
-                "SELECT id, name, price FROM dishes WHERE id = ?",
-                (dish_id,)
-            )
-
-            dish = cursor.fetchone()
-
-            if dish is None:
-                raise ValueError(f"Dish {dish_id} not found")
-
+        for item in order_items:
             cursor.execute("""
                 INSERT INTO order_items
                 (order_id, dish_id, quantity)
                 VALUES (?, ?, ?)
-            """, (order_id, dish_id, quantity))
-
-            order_items.append({
-                "dish_id": dish_id,
-                "dish_name": dish["name"],
-                "price": dish["price"],
-                "quantity": quantity
-            })
+            """, (
+                order_id,
+                item["dish_id"],
+                item["quantity"]
+            ))
 
         connection.commit()
 
         return {
             "order_id": order_id,
             "items": order_items,
+            "total": total,
             "status": "Order placed"
         }
 
-    except (ValueError, KeyError) as error:
+    except (ValueError, KeyError, TypeError) as error:
         connection.rollback()
         return {"message": str(error)}
+
+    except sqlite3.Error:
+        connection.rollback()
+        return {
+            "message": "A database error occurred. Please try again."
+        }
 
     finally:
         connection.close()
@@ -73,33 +121,48 @@ def get_orders():
     connection = get_connection()
     cursor = connection.cursor()
 
-    cursor.execute("SELECT * FROM orders ORDER BY order_id")
+    try:
+        cursor.execute(
+            "SELECT * FROM orders ORDER BY order_id"
+        )
 
-    orders = []
+        orders = []
 
-    for order in cursor.fetchall():
+        for order in cursor.fetchall():
 
-        cursor.execute("""
-            SELECT order_items.dish_id,
-                   dishes.name AS dish_name,
-                   dishes.price,
-                   order_items.quantity
-            FROM order_items
-            JOIN dishes ON dishes.id = order_items.dish_id
-            WHERE order_items.order_id = ?
-        """, (order["order_id"],))
+            cursor.execute("""
+                SELECT
+                    oi.dish_id,
+                    d.name AS dish_name,
+                    d.price,
+                    oi.quantity,
+                    r.name AS restaurant_name
+                FROM order_items oi
+                JOIN dishes d
+                    ON d.id = oi.dish_id
+                JOIN restaurants r
+                    ON r.id = d.restaurant_id
+                WHERE oi.order_id = ?
+            """, (order["order_id"],))
 
-        items = [dict(row) for row in cursor.fetchall()]
+            items = [dict(row) for row in cursor.fetchall()]
 
-        orders.append({
-            "order_id": order["order_id"],
-            "status": order["status"],
-            "items": items
-        })
+            total = sum(
+                item["price"] * item["quantity"]
+                for item in items
+            )
 
-    connection.close()
+            orders.append({
+                "order_id": order["order_id"],
+                "status": order["status"],
+                "items": items,
+                "total": total
+            })
 
-    return orders
+        return orders
+
+    finally:
+        connection.close()
 
 
 def track_order(order_id: int):
@@ -107,21 +170,24 @@ def track_order(order_id: int):
     connection = get_connection()
     cursor = connection.cursor()
 
-    cursor.execute(
-        "SELECT * FROM orders WHERE order_id = ?",
-        (order_id,)
-    )
+    try:
+        cursor.execute(
+            "SELECT * FROM orders WHERE order_id = ?",
+            (order_id,)
+        )
 
-    order = cursor.fetchone()
-    connection.close()
+        order = cursor.fetchone()
 
-    if order is None:
-        return {"message": "Order not found"}
+        if order is None:
+            return {"message": "Order not found"}
 
-    return {
-        "order_id": order["order_id"],
-        "status": order["status"]
-    }
+        return {
+            "order_id": order["order_id"],
+            "status": order["status"]
+        }
+
+    finally:
+        connection.close()
 
 
 def update_order_status(order_id: int, new_status: str):
@@ -133,7 +199,6 @@ def update_order_status(order_id: int, new_status: str):
         "Delivered"
     ]
 
-    # Validate status
     if new_status not in allowed_statuses:
         return {
             "message": "Invalid order status!",
@@ -143,91 +208,232 @@ def update_order_status(order_id: int, new_status: str):
     connection = get_connection()
     cursor = connection.cursor()
 
-    # Get current order status
-    cursor.execute(
-        "SELECT status FROM orders WHERE order_id = ?",
-        (order_id,)
-    )
+    try:
+        cursor.execute(
+            "SELECT status FROM orders WHERE order_id = ?",
+            (order_id,)
+        )
 
-    current_order = cursor.fetchone()
+        current_order = cursor.fetchone()
 
-    # Check whether order exists
-    if current_order is None:
-        connection.close()
-        return {"message": "Order not found"}
+        if current_order is None:
+            return {"message": "Order not found"}
 
-    current_status = current_order["status"]
+        current_status = current_order["status"]
 
-    # Check status progression
-    current_index = allowed_statuses.index(current_status)
-    new_index = allowed_statuses.index(new_status)
+        if current_status not in allowed_statuses:
+            return {"message": "Current order status is invalid."}
 
-    if new_index != current_index + 1:
-        connection.close()
+        current_index = allowed_statuses.index(current_status)
+        new_index = allowed_statuses.index(new_status)
+
+        if new_index != current_index + 1:
+            return {
+                "message": "Invalid status progression!",
+                "current_status": current_status,
+                "requested_status": new_status
+            }
+
+        cursor.execute(
+            "UPDATE orders SET status = ? WHERE order_id = ?",
+            (new_status, order_id)
+        )
+
+        connection.commit()
+
         return {
-            "message": "Invalid status progression!",
-            "current_status": current_status,
-            "requested_status": new_status
+            "message": "Order status updated!",
+            "order": {
+                "order_id": order_id,
+                "status": new_status
+            }
         }
 
-    # Update order status
-    cursor.execute(
-        "UPDATE orders SET status = ? WHERE order_id = ?",
-        (new_status, order_id)
-    )
+    finally:
+        connection.close()
 
-    connection.commit()
-
-    # Fetch updated order
-    cursor.execute(
-        "SELECT * FROM orders WHERE order_id = ?",
-        (order_id,)
-    )
-
-    order = dict(cursor.fetchone())
-
-    connection.close()
-
-    return {
-        "message": "Order status updated!",
-        "order": order
-    }
 
 def preview_order(cart):
+
+    global _pending_order_preview
+    global _pending_large_order_confirmation
+
+    # A new preview replaces any previous preview.
+    _pending_order_preview = None
+    _pending_large_order_confirmation = False
 
     if not cart:
         return {
             "message": "Your cart is empty!",
             "items": [],
-            "total": 0
+            "total": 0,
+            "confirmation_required": False
         }
 
-    total = sum(
-        item["price"] * item["quantity"]
-        for item in cart
-    )
+    connection = get_connection()
+    cursor = connection.cursor()
 
-    return {
-        "message": "Please review your order before confirming.",
-        "items": cart,
-        "total": total,
-        "confirmation_required": True
-    }
+    preview_items = []
+    total = 0
+
+    try:
+        for item in cart:
+
+            dish_id = item["item_id"]
+            quantity = item["quantity"]
+
+            if not isinstance(quantity, int) or quantity <= 0:
+                raise ValueError("Quantity must be a positive integer.")
+
+            cursor.execute("""
+                SELECT
+                    d.id,
+                    d.name,
+                    d.price,
+                    r.name AS restaurant_name,
+                    r.is_open
+                FROM dishes d
+                JOIN restaurants r
+                    ON d.restaurant_id = r.id
+                WHERE d.id = ?
+            """, (dish_id,))
+
+            dish = cursor.fetchone()
+
+            if dish is None:
+                raise ValueError(f"Dish {dish_id} not found.")
+
+            if not dish["is_open"]:
+                raise ValueError(
+                    f"{dish['restaurant_name']} is currently closed."
+                )
+
+            item_total = dish["price"] * quantity
+            total += item_total
+
+            preview_items.append({
+                "item_id": dish["id"],
+                "name": dish["name"],
+                "restaurant_name": dish["restaurant_name"],
+                "price": dish["price"],
+                "quantity": quantity,
+                "item_total": item_total
+            })
+
+        large_order = total > 2000
+
+        _pending_large_order_confirmation = large_order
+
+        _pending_order_preview = _get_cart_snapshot(cart)
+
+        return {
+            "message": (
+                "Your order exceeds ₹2,000. "
+                "Please review the total and confirm again."
+                if large_order
+                else "Please review your order before confirming."
+            ),
+            "items": preview_items,
+            "total": total,
+            "large_order": large_order,
+            "confirmation_required": True
+        }
+
+    except (ValueError, KeyError, TypeError) as error:
+
+        _pending_order_preview = None
+        _pending_large_order_confirmation = False
+
+        return {
+            "message": str(error),
+            "items": [],
+            "total": 0,
+            "confirmation_required": False
+        }
+
+    finally:
+        connection.close()
+
+
 def confirm_order(confirmed: bool):
 
-    if not confirmed:
-        return {
-            "message": "Order cancelled. Nothing was placed."
-        }
+    global _pending_order_preview
+    global _pending_large_order_confirmation
 
     from backend.cart import view_cart, clear_cart
+
+    # Explicit cancellation.
+    if not confirmed:
+
+        _pending_order_preview = None
+        _pending_large_order_confirmation = False
+
+        return {
+            "message": "Order cancelled. Nothing was placed.",
+            "confirmation_required": False
+        }
+
+    # A preview must exist before confirmation.
+    if _pending_order_preview is None:
+        return {
+            "message": "Please preview your current cart before confirming.",
+            "confirmation_required": True
+        }
 
     cart = view_cart()
 
     if not cart:
-        return {"message": "Your cart is empty!"}
 
+        _pending_order_preview = None
+        _pending_large_order_confirmation = False
+
+        return {
+            "message": "Your cart is empty!",
+            "confirmation_required": False
+        }
+
+    try:
+        current_cart = _get_cart_snapshot(cart)
+
+    except (KeyError, TypeError):
+        _pending_order_preview = None
+        _pending_large_order_confirmation = False
+
+        return {
+            "message": "Unable to validate your cart. Please preview again.",
+            "confirmation_required": True
+        }
+
+    # Reject confirmation if the cart has changed since preview.
+    if current_cart != _pending_order_preview:
+
+        _pending_order_preview = None
+        _pending_large_order_confirmation = False
+
+        return {
+            "message": "Your cart has changed. Please preview your current cart again.",
+            "confirmation_required": True
+        }
+
+    # Large orders require an additional explicit confirmation.
+    if _pending_large_order_confirmation:
+
+        _pending_large_order_confirmation = False
+
+        return {
+            "message": (
+                "This order exceeds ₹2,000. "
+                "Please confirm once more to proceed."
+            ),
+            "second_confirmation_required": True,
+            "confirmation_required": True
+        }
+
+    # Final confirmation: create the order.
     result = place_order(cart)
+
+    _pending_order_preview = None
+    _pending_large_order_confirmation = False
 
     if "order_id" in result:
         clear_cart()

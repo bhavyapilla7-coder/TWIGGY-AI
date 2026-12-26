@@ -1,17 +1,36 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from backend.restaurants import restaurants
-from backend.menu import menus
-from backend.cart import add_to_cart, view_cart,get_cart_summary,remove_from_cart,update_cart_quantity
-from backend.orders import place_order, get_orders,confirm_order,preview_order
-from backend.cart import clear_cart
-from backend.orders import track_order,update_order_status
+
+from backend.cart import (
+    add_to_cart,
+    view_cart,
+    get_cart_summary,
+    remove_from_cart,
+    update_cart_quantity,
+    clear_cart
+)
+
+from backend.orders import (
+    get_orders,
+    confirm_order,
+    preview_order,
+    track_order,
+    update_order_status
+)
+
 from backend.agent import recommend_food
 from backend.dish_agent import recommend_dishes
-from backend.database import initialize_database,get_connection 
+from backend.database import initialize_database, get_connection
 from backend.chat_agent import chat_with_twiggy
 
-app = FastAPI(title="Twiggy AI")
+
+app = FastAPI(
+    title="Twiggy AI",
+    description="AI-powered food discovery, recommendations and ordering platform.",
+    version="1.0.0"
+)
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173"],
@@ -19,12 +38,14 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
 @app.on_event("startup")
 def startup():
     initialize_database()
 
 
-@app.get("/")
+@app.get("/", tags=["General"])
 def home():
     return {
         "message": "Welcome to Twiggy AI!",
@@ -32,51 +53,97 @@ def home():
     }
 
 
-@app.get("/restaurants")
+@app.get("/health", tags=["General"])
+def health():
+    return {"status": "healthy"}
+
+
+@app.get("/restaurants", tags=["Restaurants"])
 def get_restaurants():
 
     connection = get_connection()
-
     cursor = connection.cursor()
 
-    cursor.execute("SELECT * FROM restaurants")
+    cursor.execute("""
+        SELECT
+            r.id,
+            r.name,
+            r.city,
+            r.cuisine,
+            r.lat,
+            r.lng,
+            r.rating,
+            r.open_hours,
+            r.is_open,
+            r.price_band,
+            (
+                SELECT MIN(d.price)
+                FROM dishes d
+                WHERE d.restaurant_id = r.id
+            ) AS price
+        FROM restaurants r
+    """)
 
     results = cursor.fetchall()
-
     connection.close()
 
     return [dict(row) for row in results]
 
 
-@app.get("/restaurants/search")
+@app.get("/restaurants/search", tags=["Restaurants"])
 def search_restaurants(
     cuisine: str = None,
     vegetarian: bool = None,
     max_price: int = None
 ):
-    results = restaurants
+
+    connection = get_connection()
+    cursor = connection.cursor()
+
+    query = """
+        SELECT DISTINCT
+            r.id,
+            r.name,
+            r.city,
+            r.cuisine,
+            r.lat,
+            r.lng,
+            r.rating,
+            r.open_hours,
+            r.is_open,
+            r.price_band
+        FROM restaurants r
+        JOIN dishes d ON r.id = d.restaurant_id
+        WHERE r.is_open = 1
+    """
+
+    params = []
 
     if cuisine:
-        results = [
-            r for r in results
-            if r["cuisine"].lower() == cuisine.lower()
-        ]
+        query += " AND LOWER(r.cuisine) = LOWER(?)"
+        params.append(cuisine)
 
     if vegetarian is not None:
-        results = [
-            r for r in results
-            if r["is_vegetarian"] == vegetarian
-        ]
+        if vegetarian:
+            query += " AND d.veg_type = 'veg'"
+        else:
+            query += " AND d.veg_type = 'nonveg'"
 
     if max_price is not None:
-        results = [
-            r for r in results
-            if r["price"] <= max_price
-        ]
+        query += " AND d.price <= ?"
+        params.append(max_price)
+
+    cursor.execute(query, params)
+
+    results = [dict(row) for row in cursor.fetchall()]
+
+    connection.close()
 
     return results
-@app.get("/restaurants/{restaurant_id}/menu")
-def get_menu(restaurant_id: int):
+
+
+@app.get("/restaurants/{restaurant_id}/menu", tags=["Restaurants"])
+def get_menu(restaurant_id: str):
 
     connection = get_connection()
     cursor = connection.cursor()
@@ -87,76 +154,79 @@ def get_menu(restaurant_id: int):
     )
 
     results = cursor.fetchall()
-
     connection.close()
 
     return [dict(row) for row in results]
-@app.post("/cart/add")
-def add_item(item_id: int, quantity: int):
 
+
+@app.post("/cart/add", tags=["Cart"])
+def add_item(item_id: str, quantity: int):
     return add_to_cart(item_id, quantity)
 
-@app.delete("/cart/remove/{item_id}")
-def remove_cart_item(item_id: int):
+
+@app.delete("/cart/remove/{item_id}", tags=["Cart"])
+def remove_cart_item(item_id: str):
     return remove_from_cart(item_id)
 
-@app.put("/cart/update/{item_id}")
-def update_cart_item(item_id: int, quantity: int):
+
+@app.put("/cart/update/{item_id}", tags=["Cart"])
+def update_cart_item(item_id: str, quantity: int):
     return update_cart_quantity(item_id, quantity)
 
-@app.get("/cart")
-def get_cart():
 
+@app.get("/cart", tags=["Cart"])
+def get_cart():
     return view_cart()
 
-@app.get("/cart/summary")
-def cart_summary():
 
+@app.get("/cart/summary", tags=["Cart"])
+def cart_summary():
     return get_cart_summary()
 
-@app.post("/cart/clear")
-def empty_cart():
 
+@app.post("/cart/clear", tags=["Cart"])
+def empty_cart():
     return clear_cart()
 
 
-@app.get("/orders")
+@app.get("/orders", tags=["Orders"])
 def list_orders():
     return get_orders()
 
 
-@app.post("/orders/place")
-def create_order():
-
-    return {
-        "message": "Please review your cart and use /orders/confirm to place your order.",
-        "confirmation_required": True
-    }
-@app.get("/orders/preview")
+@app.get("/orders/preview", tags=["Orders"])
 def preview_customer_order():
 
     current_cart = view_cart()
 
     return preview_order(current_cart)
 
-@app.post("/orders/confirm")
-def confirm_customer_order(confirmed: bool):
 
+@app.post("/orders/confirm", tags=["Orders"])
+def confirm_customer_order(confirmed: bool):
     return confirm_order(confirmed)
 
-@app.get("/orders/{order_id}/track")
+
+@app.get("/orders/{order_id}/track", tags=["Orders"])
 def track_order_status(order_id: int):
     return track_order(order_id)
-@app.put("/orders/{order_id}/status")
+
+
+@app.put("/orders/{order_id}/status", tags=["Orders"])
 def change_order_status(order_id: int, new_status: str):
     return update_order_status(order_id, new_status)
-@app.get("/agent/recommend")
+
+
+@app.get("/agent/recommend", tags=["AI Recommendations"])
 def food_recommendation(query: str):
     return recommend_food(query)
-@app.get("/agent/recommend-dishes")
+
+
+@app.get("/agent/recommend-dishes", tags=["AI Recommendations"])
 def dish_recommendation(query: str):
     return recommend_dishes(query)
 
-@app.get("/chat")
+
+@app.get("/chat", tags=["AI Chat"])
 def chat(query: str):
     return chat_with_twiggy(query)

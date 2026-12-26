@@ -36,26 +36,52 @@ def list_restaurants():
 
     try:
         cursor = connection.cursor()
-        cursor.execute("SELECT * FROM restaurants")
+        cursor.execute("""
+    SELECT
+        id,
+        name,
+        city,
+        cuisine,
+        lat,
+        lng,
+        rating,
+        open_hours,
+        is_open,
+        price_band
+    FROM restaurants
+""")
         return [dict(row) for row in cursor.fetchall()]
     finally:
         connection.close()
 
 
-# TOOL 3: Get restaurant menu
 @mcp.tool()
-def get_menu(restaurant_id: int):
+def get_menu(restaurant_id: str):
     """Get dishes from a particular restaurant."""
 
     connection = get_connection()
 
     try:
         cursor = connection.cursor()
-        cursor.execute(
-            "SELECT * FROM dishes WHERE restaurant_id = ?",
-            (restaurant_id,)
-        )
+
+        cursor.execute("""
+            SELECT
+                id,
+                restaurant_id,
+                name,
+                veg_type,
+                jain_friendly,
+                spice_level,
+                allergens,
+                price,
+                prep_minutes,
+                rating
+            FROM dishes
+            WHERE restaurant_id = ?
+        """, (restaurant_id,))
+
         return [dict(row) for row in cursor.fetchall()]
+
     finally:
         connection.close()
 
@@ -67,7 +93,7 @@ def recommend_dishes(query: str):
 
 # TOOL 4: Add to cart
 @mcp.tool()
-def add_to_cart(item_id: int, quantity: int):
+def add_to_cart(item_id: str, quantity: int):
     """Add a dish to the shopping cart."""
     return backend_add_to_cart(item_id, quantity)
 

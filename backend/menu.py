@@ -1,55 +1,24 @@
-menus = {
-    1: [
-        {
-            "id": 101,
-            "name": "Paneer Butter Masala",
-            "price": 220,
-            "is_vegetarian": True,
-            "is_vegan": None,
-            "ingredients": ["paneer", "butter", "tomato"],
-            "allergens": []
-        },
-        {
-            "id": 102,
-            "name": "Veg Biryani",
-            "price": 180,
-            "is_vegetarian": True,
-            "is_vegan": None,
-            "ingredients": [],
-            "allergens": []
-        }
-    ],
+import json
+from pathlib import Path
 
-    2: [
-        {
-            "id": 201,
-            "name": "Margherita Pizza",
-            "price": 250,
-            "is_vegetarian": True,
-            "is_vegan": None,
-            "ingredients": [],
-            "allergens": []
-        },
-        {
-            "id": 202,
-            "name": "Chicken Pizza",
-            "price": 320,
-            "is_vegetarian": False,
-            "is_vegan": False,
-            "ingredients": [],
-            "allergens": []
-        }
-    ],
 
-    3: [
-        {
-            "id": 301,
-            "name": "Fruit Bowl",
-            "price": 150,
-            "is_vegetarian": True,
-            "is_vegan": True,
-            "ingredients": ["apple", "banana", "grapes"],
-            "allergens": []
-        }
-    ]
-}
+BASE_DIR = Path(__file__).resolve().parent.parent
+
+DATA_FILE = BASE_DIR / "data" / "dishes.json"
+
+
+with open(DATA_FILE, encoding="utf-8") as file:
+    dishes = json.load(file)
+
+
+# Group dishes by restaurant ID
+menus = {}
+
+for dish in dishes:
+
+    restaurant_id = dish["restaurant_id"]
+
+    if restaurant_id not in menus:
+        menus[restaurant_id] = []
+
+    menus[restaurant_id].append(dish)

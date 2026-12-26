@@ -5,124 +5,290 @@ from backend.database import get_connection
 def recommend_food(query: str):
 
     connection = get_connection()
-    cursor = connection.cursor()
 
-    cursor.execute("SELECT * FROM restaurants")
+    try:
+        cursor = connection.cursor()
 
-    results = [dict(row) for row in cursor.fetchall()]
+        # =====================================================
+        # 1. FETCH RESTAURANTS
+        # =====================================================
 
-    connection.close()
+        cursor.execute("""
+            SELECT
+                r.id,
+                r.name,
+                r.city,
+                r.cuisine,
+                r.lat,
+                r.lng,
+                r.rating,
+                r.open_hours,
+                r.is_open,
+                r.price_band,
+                MIN(d.price) AS cheapest_dish_price
+            FROM restaurants r
+            LEFT JOIN dishes d
+                ON r.id = d.restaurant_id
+            GROUP BY r.id
+        """)
 
-    query = query.lower()
+        results = [dict(row) for row in cursor.fetchall()]
 
-    # 1. Vegan preference
-    if "vegan" in query:
+        # Only open restaurants
         results = [
             r for r in results
-            if r["is_vegan"]
+            if r["is_open"]
         ]
 
-    # 2. Non-vegetarian preference
-    elif "non-vegetarian" in query or "non vegetarian" in query:
-        results = [
-            r for r in results
-            if not r["is_vegetarian"]
+        query = query.lower().strip()
+
+        # =====================================================
+        # 2. VEGAN PREFERENCE
+        # =====================================================
+
+        if re.search(r"\bvegan\b", query):
+
+            return {
+                "message": (
+                    "Vegan suitability cannot be verified from the "
+                    "available dataset. Please confirm ingredients "
+                    "and preparation with the restaurant."
+                ),
+                "results": []
+            }
+
+        # =====================================================
+        # 3. VEGETARIAN / NON-VEGETARIAN PREFERENCE
+        # =====================================================
+
+        vegetarian_exclusions = [
+            "no non-veg",
+            "avoid non-veg",
+            "without non-veg",
+            "no non veg",
+            "avoid non veg",
+            "without non veg",
+            "no non-vegetarian",
+            "without non-vegetarian"
         ]
 
-        # 3. Vegetarian preference
-    elif any(term in query for term in [
-        "don't want non-veg",
-        "do not want non-veg",
-        "no non-veg",
-        "avoid non-veg",
-        "without non-veg"
-    ]):
-        results = [
-            r for r in results
-            if r["is_vegetarian"]
+        if any(term in query for term in vegetarian_exclusions):
+
+            cursor.execute("""
+                SELECT DISTINCT restaurant_id
+                FROM dishes
+                WHERE veg_type = 'veg'
+            """)
+
+            suitable_ids = {
+                row["restaurant_id"]
+                for row in cursor.fetchall()
+            }
+
+            results = [
+                r for r in results
+                if r["id"] in suitable_ids
+            ]
+
+        elif any(term in query for term in [
+            "non-vegetarian",
+            "non vegetarian",
+            "non-veg",
+            "non veg"
+        ]):
+
+            cursor.execute("""
+                SELECT DISTINCT restaurant_id
+                FROM dishes
+                WHERE veg_type = 'nonveg'
+            """)
+
+            suitable_ids = {
+                row["restaurant_id"]
+                for row in cursor.fetchall()
+            }
+
+            results = [
+                r for r in results
+                if r["id"] in suitable_ids
+            ]
+
+        elif any(term in query for term in [
+            "vegetarian",
+            "veg restaurants",
+            "veg food"
+        ]):
+
+            cursor.execute("""
+                SELECT DISTINCT restaurant_id
+                FROM dishes
+                WHERE veg_type = 'veg'
+            """)
+
+            suitable_ids = {
+                row["restaurant_id"]
+                for row in cursor.fetchall()
+            }
+
+            results = [
+                r for r in results
+                if r["id"] in suitable_ids
+            ]
+
+        # =====================================================
+        # 4. BUDGET PREFERENCE
+        # =====================================================
+
+        budget_match = re.search(
+            r'(?:under|below|within|budget(?:\s+of)?|₹|rs\.?)\s*(\d+)',
+            query
+        )
+
+        if budget_match:
+
+            budget = int(budget_match.group(1))
+
+            cursor.execute("""
+                SELECT DISTINCT restaurant_id
+                FROM dishes
+                WHERE price <= ?
+            """, (budget,))
+
+            affordable_ids = {
+                row["restaurant_id"]
+                for row in cursor.fetchall()
+            }
+
+            results = [
+                r for r in results
+                if r["id"] in affordable_ids
+            ]
+
+        # =====================================================
+        # 5. CUISINE PREFERENCE
+        # =====================================================
+
+        cuisines = [
+            "south indian",
+            "north indian",
+            "chinese",
+            "desserts",
+            "street food"
         ]
 
-    # 4. Non-vegetarian preference
-    elif any(term in query for term in [
-        "non-veg", "non veg"
-    ]):
-        results = [
-            r for r in results
-            if not r["is_vegetarian"]
-        ]
+        selected_cuisine = None
 
-    # 5. Vegetarian preference
-    elif "vegetarian" in query or query == "veg":
-        results = [
-            r for r in results
-            if r["is_vegetarian"]
-        ]
+        for cuisine in cuisines:
 
-    # 4. Budget preference
-    budget_match = re.search(
-        r'(?:under|below|within|budget(?:\s+of)?|₹|rs\.?)\s*(\d+)',
-        query
-    )
+            if cuisine in query:
+                selected_cuisine = cuisine
+                break
 
-    if budget_match:
-        budget = int(budget_match.group(1))
+        if selected_cuisine:
 
-        results = [
-            r for r in results
-            if r["price"] <= budget
-        ]
+            results = [
+                r for r in results
+                if selected_cuisine in (r["cuisine"] or "").lower()
+            ]
 
-    # 5. Cuisine preference
-    if "indian" in query:
-        results = [
-            r for r in results
-            if r["cuisine"].lower() == "indian"
-        ]
+        elif re.search(r"\bindian\b", query):
 
-    elif "italian" in query:
-        results = [
-            r for r in results
-            if r["cuisine"].lower() == "italian"
-        ]
+            results = [
+                r for r in results
+                if "indian" in (r["cuisine"] or "").lower()
+            ]
 
-    elif "healthy" in query:
-        results = [
-            r for r in results
-            if r["cuisine"].lower() == "healthy"
-        ]
+        # =====================================================
+        # 6. CITY PREFERENCE
+        # =====================================================
 
-    # 6. Rating preference
-    rating_match = re.search(
-    r'(?:above|over|greater than|at least|minimum|rating of|rated)\s*(\d+(?:\.\d+)?)',
-    query
-)
-
-    if rating_match:
-        minimum_rating = float(rating_match.group(1))
-
-        results = [
-            r for r in results
-            if r["rating"] >= minimum_rating
-        ]
-
-    # 7. Sort results
-    if any(word in query for word in ["cheapest", "lowest price", "affordable", "budget-friendly"]):
-       results.sort(key=lambda r: r["price"])
-
-    elif any(word in query for word in ["most expensive", "highest price"]):
-       results.sort(key=lambda r: r["price"], reverse=True)
-
-    else:
-       results.sort(
-        key=lambda r: r["rating"],
-        reverse=True
-    )
-
-    # 8. Handle empty results
-    if not results:
-        return {
-            "message": "Sorry! No restaurants match your preferences. Try changing your budget or filters.",
-            "results": []
+        city_aliases = {
+            "bengaluru": ["bengaluru", "bangalore"],
+            "bangalore": ["bengaluru", "bangalore"],
+            "vizag": ["vizag", "visakhapatnam"],
+            "visakhapatnam": ["vizag", "visakhapatnam"],
+            "hyderabad": ["hyderabad"],
+            "chennai": ["chennai"]
         }
 
-    return results
+        for city, aliases in city_aliases.items():
+
+            if re.search(r"\b" + re.escape(city) + r"\b", query):
+
+                results = [
+                    r for r in results
+                    if any(
+                        alias in (r["city"] or "").lower()
+                        for alias in aliases
+                    )
+                ]
+
+                break
+
+        # =====================================================
+        # 7. RATING PREFERENCE
+        # =====================================================
+
+        rating_match = re.search(
+            r'(?:above|over|greater than|at least|minimum|rating of|rated)'
+            r'\s*(\d+(?:\.\d+)?)',
+            query
+        )
+
+        if rating_match:
+
+            minimum_rating = float(rating_match.group(1))
+
+            results = [
+                r for r in results
+                if r["rating"] is not None
+                and r["rating"] >= minimum_rating
+            ]
+
+        # =====================================================
+        # 8. SORTING
+        # =====================================================
+
+        if any(word in query for word in [
+            "cheapest",
+            "lowest price",
+            "affordable",
+            "budget-friendly"
+        ]):
+
+            results.sort(
+                key=lambda r: (
+                    r["cheapest_dish_price"] is None,
+                    r["cheapest_dish_price"]
+                    if r["cheapest_dish_price"] is not None
+                    else float("inf")
+                )
+            )
+
+        else:
+
+            results.sort(
+                key=lambda r: (
+                    r["rating"] is None,
+                    -(r["rating"] or 0)
+                )
+            )
+
+        # =====================================================
+        # 9. EMPTY RESULTS
+        # =====================================================
+
+        if not results:
+
+            return {
+                "message": (
+                    "Sorry! No restaurants match your preferences. "
+                    "Try changing your filters."
+                ),
+                "results": []
+            }
+
+        return results
+
+    finally:
+        connection.close()

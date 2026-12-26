@@ -1,7 +1,7 @@
 from backend.database import get_connection
 
 
-def add_to_cart(item_id: int, quantity: int):
+def add_to_cart(item_id: str, quantity: int):
 
     if quantity <= 0:
         return {"message": "Quantity must be greater than zero"}
@@ -9,10 +9,14 @@ def add_to_cart(item_id: int, quantity: int):
     connection = get_connection()
     cursor = connection.cursor()
 
-    cursor.execute(
-        "SELECT id FROM dishes WHERE id = ?",
-        (item_id,)
-    )
+    # Check whether the dish exists and its restaurant is open
+    cursor.execute("""
+        SELECT dishes.id, restaurants.is_open
+        FROM dishes
+        JOIN restaurants
+        ON dishes.restaurant_id = restaurants.id
+        WHERE dishes.id = ?
+    """, (item_id,))
 
     dish = cursor.fetchone()
 
@@ -20,6 +24,13 @@ def add_to_cart(item_id: int, quantity: int):
         connection.close()
         return {"message": "Dish not found"}
 
+    if not dish["is_open"]:
+        connection.close()
+        return {
+            "message": "Sorry! This restaurant is currently closed. You cannot add its dishes to your cart."
+        }
+
+    # Check existing quantity
     cursor.execute(
         "SELECT quantity FROM cart_items WHERE item_id = ?",
         (item_id,)
@@ -49,18 +60,25 @@ def add_to_cart(item_id: int, quantity: int):
         "item_id": item_id,
         "quantity": total_quantity
     }
+
+
 def view_cart():
 
     connection = get_connection()
     cursor = connection.cursor()
 
     cursor.execute("""
-        SELECT cart_items.item_id,
-               dishes.name,
-               dishes.price,
-               cart_items.quantity
+        SELECT
+            cart_items.item_id,
+            dishes.name,
+            dishes.price,
+            cart_items.quantity,
+            restaurants.name AS restaurant_name
         FROM cart_items
-        JOIN dishes ON dishes.id = cart_items.item_id
+        JOIN dishes
+            ON dishes.id = cart_items.item_id
+        JOIN restaurants
+            ON restaurants.id = dishes.restaurant_id
     """)
 
     results = [dict(row) for row in cursor.fetchall()]
@@ -81,6 +99,7 @@ def clear_cart():
     connection.close()
 
     return {"message": "Cart cleared!"}
+
 
 def get_cart_summary():
 
@@ -104,7 +123,8 @@ def get_cart_summary():
         "message": f"Your cart total is ₹{total}"
     }
 
-def remove_from_cart(item_id: int):
+
+def remove_from_cart(item_id: str):
 
     connection = get_connection()
     cursor = connection.cursor()
@@ -114,10 +134,9 @@ def remove_from_cart(item_id: int):
         (item_id,)
     )
 
-    connection.commit()
-
     removed = cursor.rowcount
 
+    connection.commit()
     connection.close()
 
     if removed == 0:
@@ -125,13 +144,34 @@ def remove_from_cart(item_id: int):
 
     return {"message": "Item removed from cart!"}
 
-def update_cart_quantity(item_id: int, quantity: int):
+
+def update_cart_quantity(item_id: str, quantity: int):
 
     if quantity <= 0:
         return {"message": "Quantity must be greater than zero"}
 
     connection = get_connection()
     cursor = connection.cursor()
+
+    cursor.execute("""
+        SELECT restaurants.is_open
+        FROM dishes
+        JOIN restaurants
+            ON restaurants.id = dishes.restaurant_id
+        WHERE dishes.id = ?
+    """, (item_id,))
+
+    dish = cursor.fetchone()
+
+    if dish is None:
+        connection.close()
+        return {"message": "Dish not found"}
+
+    if not dish["is_open"]:
+        connection.close()
+        return {
+            "message": "Cannot update quantity. The restaurant is currently closed."
+        }
 
     cursor.execute(
         "UPDATE cart_items SET quantity = ? WHERE item_id = ?",
