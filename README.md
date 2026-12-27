@@ -264,6 +264,25 @@ Implemented and tested features:
 - React frontend integration.
 - Live frontend and backend deployment.
 
+## 🔐 Test Login Information
+
+Twiggy AI currently does not require user authentication.
+
+- No login is required to access the application.
+- No test username or password is applicable.
+
+## 🤖 AI Usage Log
+
+### Runtime AI
+- Provider: Groq API
+- Model: openai/gpt-oss-20b
+- Purpose: Conversational responses and general food-related queries.
+- Structured recommendations and ordering operations are handled by backend application logic.
+
+### AI Assistance During Development
+- ChatGPT was used for coding guidance, debugging assistance, code explanations, documentation and deployment troubleshooting.
+- Project code was reviewed, tested and integrated by the developer.
+
 ## ⚠️ Important Disclaimer
 
 Twiggy AI is a prototype.
