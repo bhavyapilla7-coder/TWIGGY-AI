@@ -1,9 +1,9 @@
 # 🍽️ Twiggy AI
 ### Your Personal AI-Powered Food Ordering Assistant
 
-Twiggy AI is an intelligent food discovery and ordering platform that allows users to find restaurants, explore dishes, manage shopping carts, and place orders through natural-language conversations.
+Twiggy AI is an AI-powered food discovery and ordering assistant that allows users to discover restaurants, explore dishes, manage shopping carts, and place orders through natural-language conversations.
 
-It combines AI-powered recommendations, conversational interactions, and food-ordering functionalities into one platform.
+It combines conversational AI, database-backed recommendations, and food-ordering workflows into one platform.
 
 ## ✨ Key Features
 
@@ -21,9 +21,8 @@ It combines AI-powered recommendations, conversational interactions, and food-or
 - View cart summaries.
 - Preview orders before confirmation.
 - Explicit order confirmation.
-- Order cancellation.
+- Order cancellation with confirmation.
 - Order history and tracking.
-- Order cancellation with explicit user confirmation.
 - Order status progression validation.
 - Invalid status transition prevention.
 
@@ -40,41 +39,49 @@ It combines AI-powered recommendations, conversational interactions, and food-or
 | Frontend | React.js, Vite, HTML, CSS, JavaScript |
 | Backend | Python, FastAPI |
 | Database | SQLite |
-| AI Model | Ollama, Llama 3.2 (3B) |
+| AI Model | Groq API (GPT-OSS 20B) |
 | AI Integration | Model Context Protocol (MCP) |
 | API Documentation | Swagger UI |
+| Frontend Hosting | Vercel |
+| Backend Hosting | Render |
 
 ## 🏗️ Project Architecture
 
 ```text
-             USER
-               |
-               v
-       REACT FRONTEND
-          (Vite)
-               |
-               v
-       FASTAPI BACKEND
-               |
-       +-------+-------+
-       |       |       |
-       v       v       v
-   RESTAURANT  DISH    CART &
-   MODULE      AGENT   ORDERS
-       |       |       |
-       +-------+-------+
-               |
-               v
-          SQLITE DB
-               |
-               v
-        AI CHAT AGENT
-               |
-          OLLAMA
-         LLAMA 3.2
-               |
-               v
+                 USER
+                   |
+                   v
+            REACT FRONTEND
+                (Vite)
+                   |
+                   v
+            FASTAPI BACKEND
+                   |
+          +--------+--------+
+          |        |        |
+          v        v        v
+      RESTAURANT  DISH    CART &
+       MODULE     AGENT   ORDERS
+          |        |        |
+          +--------+--------+
+                   |
+                   v
+               SQLITE DB
+
+                   |
+                   v
+              AI CHAT AGENT
+                   |
+                   v
+                GROQ API
+                   |
+                   v
+             AI RESPONSE
+
           MCP SERVER
+                |
+                v
+       DEDICATED BACKEND TOOLS
 ```
 
 ## 🚀 Installation and Setup
@@ -87,13 +94,13 @@ git clone https://github.com/bhavyapilla7-coder/TWIGGY-AI.git
 cd TWIGGY-AI
 ```
 
-### 2. Set up the Python environment
+### 2. Create a Python environment
 
 ```bash
 python -m venv venv
 ```
 
-Activate the environment on Windows:
+Activate on Windows:
 
 ```powershell
 venv\Scripts\activate
@@ -105,15 +112,19 @@ venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-### 4. Set up Ollama
+### 4. Configure environment variables
 
-Install Ollama and download the required model:
+Create a `.env` file in the project root.
 
-```bash
-ollama pull llama3.2:3b
+Copy the contents of `.env.example` into it.
+
+Add your Groq API key:
+
+```env
+GROQ_API_KEY=your_groq_api_key_here
 ```
 
-Ensure Ollama is running before using AI chat functionality.
+Never commit your actual API key.
 
 ### 5. Start the backend
 
@@ -129,19 +140,30 @@ Backend:
 http://localhost:8000
 ```
 
-Swagger API documentation:
+Swagger documentation:
 
 ```text
 http://localhost:8000/docs
 ```
 
-### 6. Start the frontend
+### 6. Configure the frontend
 
 Open another terminal:
 
 ```bash
 cd frontend
 npm install
+```
+
+Create a `.env` file inside the frontend directory:
+
+```env
+VITE_API_URL=http://127.0.0.1:8000
+```
+
+### 7. Start the frontend
+
+```bash
 npm run dev
 ```
 
@@ -157,7 +179,7 @@ http://localhost:5173
 2. Requests are sent to the FastAPI backend.
 3. The backend processes restaurant, dish, cart, and order operations.
 4. The AI assistant interprets natural-language queries.
-5. Ollama powers the conversational AI functionality.
+5. Groq API powers conversational AI responses.
 6. MCP exposes backend capabilities through dedicated tools.
 7. Results are returned to the frontend.
 8. Users can review and confirm their orders.
@@ -204,13 +226,30 @@ TWIGGY-AI/
 │   ├── restaurants.json
 │   └── dishes.json
 │
+├── .env.example
+├── .gitignore
 ├── requirements.txt
-└── README.md
+├── README.md
+└── ARCHITECTURE.md
 ```
 
-## 📌 Current Development Status
+## 🌐 Live Deployment
 
-Twiggy AI is a functional prototype with the following implemented features:
+**Frontend:**
+
+https://twiggy-ai-theta.vercel.app/
+
+**Backend:**
+
+https://twiggy-ai-b73f.onrender.com
+
+**API Documentation:**
+
+https://twiggy-ai-b73f.onrender.com/docs
+
+## 📌 Development Status
+
+Implemented and tested features:
 
 - Restaurant recommendations.
 - AI-powered dish recommendations.
@@ -219,24 +258,19 @@ Twiggy AI is a functional prototype with the following implemented features:
 - Shopping cart management.
 - Order preview and confirmation.
 - Order history and tracking.
+- Order cancellation.
 - FastAPI endpoints.
 - MCP server integration.
 - React frontend integration.
-
-## 🔮 Future Improvements
-
-- User-specific conversation sessions.
-- Improved recommendation accuracy.
-- Enhanced dataset validation.
-- Comprehensive automated testing.
-- Improved authentication and security.
-- Production deployment.
+- Live frontend and backend deployment.
 
 ## ⚠️ Important Disclaimer
 
-Twiggy AI is currently a prototype.
+Twiggy AI is a prototype.
 
 Allergen information may be incomplete or unverified. Users should contact restaurants directly to confirm ingredients and potential cross-contact risks.
+
+The deployed SQLite database uses the hosting instance's filesystem. Persistent storage is not currently configured, so data may be lost after instance restarts or redeployments.
 
 ## 👩‍💻 Developer
 
