@@ -1,6 +1,10 @@
 from backend.database import get_connection
 
 
+# =========================================================
+# 1. ADD ITEM TO CART
+# =========================================================
+
 def add_to_cart(item_id: str, quantity: int):
 
     if quantity <= 0:
@@ -9,12 +13,11 @@ def add_to_cart(item_id: str, quantity: int):
     connection = get_connection()
     cursor = connection.cursor()
 
-    # Check whether the dish exists and its restaurant is open
     cursor.execute("""
         SELECT dishes.id, restaurants.is_open
         FROM dishes
         JOIN restaurants
-        ON dishes.restaurant_id = restaurants.id
+            ON dishes.restaurant_id = restaurants.id
         WHERE dishes.id = ?
     """, (item_id,))
 
@@ -30,7 +33,6 @@ def add_to_cart(item_id: str, quantity: int):
             "message": "Sorry! This restaurant is currently closed. You cannot add its dishes to your cart."
         }
 
-    # Check existing quantity
     cursor.execute(
         "SELECT quantity FROM cart_items WHERE item_id = ?",
         (item_id,)
@@ -62,6 +64,10 @@ def add_to_cart(item_id: str, quantity: int):
     }
 
 
+# =========================================================
+# 2. VIEW CART
+# =========================================================
+
 def view_cart():
 
     connection = get_connection()
@@ -88,18 +94,40 @@ def view_cart():
     return results
 
 
+# =========================================================
+# 3. CLEAR ENTIRE CART
+# =========================================================
+
 def clear_cart():
 
     connection = get_connection()
     cursor = connection.cursor()
+
+    cursor.execute("SELECT COUNT(*) FROM cart_items")
+    item_count = cursor.fetchone()[0]
+
+    if item_count == 0:
+        connection.close()
+
+        return {
+            "message": "Your cart is already empty!",
+            "items": []
+        }
 
     cursor.execute("DELETE FROM cart_items")
 
     connection.commit()
     connection.close()
 
-    return {"message": "Cart cleared!"}
+    return {
+        "message": "Your cart has been cleared successfully!",
+        "items": []
+    }
 
+
+# =========================================================
+# 4. GET CART SUMMARY
+# =========================================================
 
 def get_cart_summary():
 
@@ -124,6 +152,10 @@ def get_cart_summary():
     }
 
 
+# =========================================================
+# 5. REMOVE ITEM FROM CART
+# =========================================================
+
 def remove_from_cart(item_id: str):
 
     connection = get_connection()
@@ -140,15 +172,25 @@ def remove_from_cart(item_id: str):
     connection.close()
 
     if removed == 0:
-        return {"message": "Item not found in cart"}
+        return {
+            "message": "Item not found in cart"
+        }
 
-    return {"message": "Item removed from cart!"}
+    return {
+        "message": "Item removed from cart!"
+    }
 
+
+# =========================================================
+# 6. UPDATE CART QUANTITY
+# =========================================================
 
 def update_cart_quantity(item_id: str, quantity: int):
 
     if quantity <= 0:
-        return {"message": "Quantity must be greater than zero"}
+        return {
+            "message": "Quantity must be greater than zero"
+        }
 
     connection = get_connection()
     cursor = connection.cursor()
@@ -165,10 +207,14 @@ def update_cart_quantity(item_id: str, quantity: int):
 
     if dish is None:
         connection.close()
-        return {"message": "Dish not found"}
+
+        return {
+            "message": "Dish not found"
+        }
 
     if not dish["is_open"]:
         connection.close()
+
         return {
             "message": "Cannot update quantity. The restaurant is currently closed."
         }
@@ -184,7 +230,9 @@ def update_cart_quantity(item_id: str, quantity: int):
     connection.close()
 
     if updated == 0:
-        return {"message": "Item not found in cart"}
+        return {
+            "message": "Item not found in cart"
+        }
 
     return {
         "message": "Cart quantity updated!",

@@ -7,6 +7,7 @@ from backend.dish_agent import recommend_dishes
 from backend.cart import (
     add_to_cart,
     view_cart,
+    clear_cart,
     get_cart_summary,
     remove_from_cart,
     update_cart_quantity
@@ -16,7 +17,8 @@ from backend.orders import (
     preview_order,
     confirm_order,
     track_order,
-    get_orders
+    get_orders,
+    cancel_order
 )
 
 from backend.database import get_connection
@@ -35,6 +37,13 @@ last_recommended_dishes = []
 
 pending_cart_dish_id = None
 pending_cart_dish_name = None
+pending_cart_alternatives = []
+
+# ORDER CANCELLATION STATES
+
+pending_cancel_order_id = None
+cancel_order_id_pending = False
+pending_cancel_confirmation = False
 
 
 # =========================================================
@@ -117,6 +126,32 @@ def normalize_name(name):
     name = re.sub(r"\s+", " ", name)
 
     return name.strip()
+
+
+def get_restaurant_name(dish):
+
+    restaurant = (
+        dish.get("restaurant_name")
+        or dish.get("restaurant")
+        or ""
+    )
+
+    if isinstance(restaurant, dict):
+
+        restaurant = (
+            restaurant.get("name")
+            or restaurant.get("restaurant_name")
+            or ""
+        )
+
+    return str(restaurant).strip()
+
+
+def canonical_city(city):
+
+    normalized = normalize_name(city)
+
+    return CITY_ALIASES.get(normalized, normalized)
 
 
 def detect_city(query):
@@ -649,8 +684,9 @@ def find_dish_by_name(query):
 
         restaurant_matches = [
             dish for dish in exact_matches
-            if normalize_name(
-                dish.get("restaurant_name", "")
+            if get_restaurant_name(dish)
+            and normalize_name(
+                get_restaurant_name(dish)
             ) in normalized_query
         ]
 
@@ -687,8 +723,9 @@ def find_dish_by_name(query):
 
         restaurant_matches = [
             dish for dish in matching_dishes
-            if normalize_name(
-                dish.get("restaurant_name", "")
+            if get_restaurant_name(dish)
+            and normalize_name(
+                get_restaurant_name(dish)
             ) in normalized_query
         ]
 
@@ -697,6 +734,8 @@ def find_dish_by_name(query):
             return restaurant_matches[0], []
 
         return None, matching_dishes
+
+    # DATABASE FALLBACK
 
     connection = get_connection()
 
@@ -729,7 +768,7 @@ def find_dish_by_name(query):
 
     exact_matches = [
         dish for dish in dishes
-        if dish["name"].lower() in query_lower
+        if normalize_name(dish["name"]) in normalized_query
     ]
 
     unique = {
@@ -747,8 +786,9 @@ def find_dish_by_name(query):
 
         restaurant_matches = [
             dish for dish in exact_matches
-            if normalize_name(
-                dish.get("restaurant_name", "")
+            if get_restaurant_name(dish)
+            and normalize_name(
+                get_restaurant_name(dish)
             ) in normalized_query
         ]
 
@@ -762,18 +802,119 @@ def find_dish_by_name(query):
 
 
 # =========================================================
-# 10. ADD EXACT DISH TO CART
+# 10. RESOLVE PENDING DISH SELECTION
+# =========================================================
+
+def resolve_pending_dish(query):
+
+    global pending_cart_alternatives
+
+    normalized_query = normalize_name(query)
+
+    selected_city = detect_city(query)
+
+    matches = []
+
+    for dish in pending_cart_alternatives:
+
+        dish_name = normalize_name(
+            dish.get("name", "")
+        )
+
+        restaurant_name = normalize_name(
+            get_restaurant_name(dish)
+        )
+
+        dish_city = canonical_city(
+            dish.get("city", "")
+        )
+
+        name_match = (
+            dish_name in normalized_query
+            if dish_name else False
+        )
+
+        restaurant_match = (
+            restaurant_name in normalized_query
+            if restaurant_name else False
+        )
+
+        city_match = (
+            not selected_city
+            or not dish_city
+            or selected_city == dish_city
+        )
+
+        if name_match and restaurant_match and city_match:
+
+            matches.append(dish)
+
+    # Prefer the most specific dish name.
+
+    if matches:
+
+        longest_name_length = max(
+            len(normalize_name(dish.get("name", "")))
+            for dish in matches
+        )
+
+        matches = [
+            dish for dish in matches
+            if len(normalize_name(dish.get("name", "")))
+            == longest_name_length
+        ]
+
+    # Remove duplicate dish IDs.
+
+    unique_matches = {
+        str(dish.get("id")): dish
+        for dish in matches
+        if dish.get("id") is not None
+    }
+
+    matches = list(unique_matches.values())
+
+    print("\n===== TWIGGY SELECTION DEBUG =====")
+    print("USER SELECTION:", normalized_query)
+    print("SELECTED CITY:", selected_city)
+    print("PENDING ALTERNATIVES:", len(pending_cart_alternatives))
+    print("MATCHED DISHES:", len(matches))
+
+    for dish in matches:
+
+        print(
+            dish.get("name"),
+            "|",
+            get_restaurant_name(dish),
+            "|",
+            dish.get("city")
+        )
+
+    if len(matches) == 1:
+
+        return matches[0]
+
+    return None
+
+
+# =========================================================
+# 11. PROCESS CART ADDITION
 # =========================================================
 
 def process_cart_addition(dish_id, dish_name, quantity):
 
     global pending_cart_dish_id
     global pending_cart_dish_name
+    global pending_cart_alternatives
 
-    result = add_to_cart(dish_id, quantity)
+    result = add_to_cart(
+        dish_id,
+        quantity
+    )
 
     pending_cart_dish_id = None
     pending_cart_dish_name = None
+    pending_cart_alternatives = []
 
     if not isinstance(result, dict):
 
@@ -782,7 +923,7 @@ def process_cart_addition(dish_id, dish_name, quantity):
         }
 
     success = (
-        result.get("item_id") == dish_id
+        str(result.get("item_id")) == str(dish_id)
         and "quantity" in result
     )
 
@@ -797,7 +938,7 @@ def process_cart_addition(dish_id, dish_name, quantity):
 
 
 # =========================================================
-# 11. FIND CART ITEM BY NAME
+# 12. FIND CART ITEM BY NAME
 # =========================================================
 
 def find_cart_item(query):
@@ -826,18 +967,64 @@ def find_cart_item(query):
 
 
 # =========================================================
-# 12. MAIN CHAT FUNCTION
+# 13. EXTRACT EXPLICIT QUANTITY
+# =========================================================
+
+def extract_explicit_quantity(query):
+
+    match = re.search(
+        r"\b(?:quantity|qty)\s*[:=]?\s*(-?\d+)\b",
+        query,
+        re.IGNORECASE
+    )
+
+    if match:
+
+        return int(match.group(1))
+
+    match = re.search(
+        r"\b(-?\d+)\s*(?:items?|plates?|orders?)\b",
+        query,
+        re.IGNORECASE
+    )
+
+    if match:
+
+        return int(match.group(1))
+
+    match = re.match(
+        r"^\s*add\s+(-?\d+)\s+",
+        query,
+        re.IGNORECASE
+    )
+
+    if match:
+
+        return int(match.group(1))
+
+    return None
+
+
+# =========================================================
+# 14. MAIN CHAT FUNCTION
 # =========================================================
 
 def chat_with_twiggy(query: str):
 
     global order_preview_pending
     global large_order_confirmation_pending
+
     global last_dish_query
     global last_dish_filters
     global last_recommended_dishes
+
     global pending_cart_dish_id
     global pending_cart_dish_name
+    global pending_cart_alternatives
+
+    global pending_cancel_order_id
+    global cancel_order_id_pending
+    global pending_cancel_confirmation
 
     query = str(query).lower().strip()
 
@@ -848,58 +1035,7 @@ def chat_with_twiggy(query: str):
         }
 
     # =====================================================
-    # PENDING CART QUANTITY
-    # =====================================================
-
-    if pending_cart_dish_id is not None:
-
-        if query in [
-            "cancel", "cancel it", "stop",
-            "never mind", "nevermind"
-        ]:
-
-            pending_cart_dish_id = None
-            pending_cart_dish_name = None
-
-            return {
-                "message": (
-                    "Okay! I cancelled adding that dish "
-                    "to your cart."
-                )
-            }
-
-        quantity_match = re.fullmatch(
-            r"(?:quantity\s*)?(\d+)"
-            r"(?:\s*(?:items?|plates?))?[!. ]*",
-            query
-        )
-
-        if not quantity_match:
-
-            return {
-                "message": (
-                    f"Please enter a valid quantity for "
-                    f"{pending_cart_dish_name}. "
-                    "Enter 1 or 2, or type cancel."
-                )
-            }
-
-        quantity = int(quantity_match.group(1))
-
-        if quantity <= 0:
-
-            return {
-                "message": "Quantity must be greater than zero."
-            }
-
-        return process_cart_addition(
-            pending_cart_dish_id,
-            pending_cart_dish_name,
-            quantity
-        )
-
-    # =====================================================
-    # ORDER CONFIRMATION
+    # AFFIRMATIVE AND NEGATIVE RESPONSES
     # =====================================================
 
     affirmative = bool(re.fullmatch(
@@ -917,6 +1053,277 @@ def chat_with_twiggy(query: str):
         query
     ))
 
+    # =====================================================
+    # CLEAR ENTIRE CART
+    # =====================================================
+
+    clear_cart_request = bool(
+        re.search(
+            r"\b(clear|empty)\b.*\b(cart|basket)\b",
+            query
+        )
+        or re.search(
+            r"\b(remove|delete)\s+all\b.*\b(cart|basket|items)\b",
+            query
+        )
+    )
+
+    if clear_cart_request:
+
+        result = clear_cart()
+
+        pending_cart_dish_id = None
+        pending_cart_dish_name = None
+        pending_cart_alternatives = []
+
+        return result
+
+    # =====================================================
+    # ORDER CANCELLATION
+    # =====================================================
+
+    # STEP 1: WAIT FOR CANCELLATION CONFIRMATION.
+
+    if pending_cancel_confirmation:
+
+        if affirmative:
+
+            order_id = pending_cancel_order_id
+
+            result = cancel_order(order_id)
+
+            pending_cancel_order_id = None
+            pending_cancel_confirmation = False
+
+            return result
+
+        if negative:
+
+            cancelled_id = pending_cancel_order_id
+
+            pending_cancel_order_id = None
+            pending_cancel_confirmation = False
+
+            return {
+                "message": (
+                    f"Cancellation of order #{cancelled_id} "
+                    "was stopped. Your order remains unchanged."
+                ),
+                "order_id": cancelled_id
+            }
+
+        return {
+            "message": (
+                "Please reply yes to confirm cancellation "
+                "or no to keep your order."
+            )
+        }
+
+        # STEP 2: WAIT FOR ORDER ID.
+
+    if cancel_order_id_pending:
+
+        if query in [
+            "cancel",
+            "stop",
+            "never mind",
+            "nevermind"
+        ]:
+
+            cancel_order_id_pending = False
+            pending_cancel_order_id = None
+
+            return {
+                "message": "Order cancellation request stopped."
+            }
+
+        order_id_match = re.fullmatch(
+            r"(?:cancel\s+)?(?:my\s+)?(?:order\s*(?:id\s*)?)?#?(\d+)",
+            query,
+            re.IGNORECASE
+        )
+
+        if not order_id_match:
+
+            return {
+                "message": "Please enter a valid numeric order ID."
+            }
+
+        pending_cancel_order_id = int(
+            order_id_match.group(1)
+        )
+
+        cancel_order_id_pending = False
+        pending_cancel_confirmation = True
+
+        return {
+            "message": (
+                f"Are you sure you want to cancel "
+                f"order #{pending_cancel_order_id}? "
+                "Reply yes to confirm or no to keep your order."
+            ),
+            "order_id": pending_cancel_order_id
+        }
+    
+    # STEP 3: RECOGNIZE A NEW CANCELLATION REQUEST.
+
+    cancel_request = bool(
+        re.search(
+            r"\b(cancel|cancellation)\b.*\b(order|purchase)\b",
+            query
+        )
+        or re.search(
+            r"\b(cancel|cancellation)\s+my\s+order\b",
+            query
+        )
+    )
+
+    if cancel_request:
+
+        order_id_match = re.search(
+            r"\b(?:order\s*)?#?(\d+)\b",
+            query
+        )
+
+        if order_id_match:
+
+            pending_cancel_order_id = int(
+                order_id_match.group(1)
+            )
+
+            pending_cancel_confirmation = True
+
+            return {
+                "message": (
+                    f"Are you sure you want to cancel "
+                    f"order #{pending_cancel_order_id}? "
+                    "Reply yes to confirm or no to keep your order."
+                ),
+                "order_id": pending_cancel_order_id
+            }
+
+        cancel_order_id_pending = True
+
+        return {
+            "message": (
+                "Please provide the order ID of the order "
+                "you want to cancel."
+            )
+        }
+
+    # =====================================================
+    # PENDING RESTAURANT SELECTION
+    # =====================================================
+
+    if pending_cart_alternatives:
+
+        if query in [
+            "cancel",
+            "stop",
+            "never mind",
+            "nevermind"
+        ]:
+
+            pending_cart_alternatives = []
+
+            return {
+                "message": "Okay! Dish selection cancelled."
+            }
+
+        selected_dish = resolve_pending_dish(query)
+
+        if selected_dish:
+
+            pending_cart_alternatives = []
+
+            pending_cart_dish_id = selected_dish["id"]
+            pending_cart_dish_name = selected_dish["name"]
+
+            restaurant_name = (
+                get_restaurant_name(selected_dish)
+                or "the selected restaurant"
+            )
+
+            return {
+                "message": (
+                    f"How many {pending_cart_dish_name} from "
+                    f"{restaurant_name} would you like "
+                    "to add to your cart?"
+                )
+            }
+
+        return {
+            "message": (
+                "I couldn't identify that selection. "
+                "Please provide the exact dish name and "
+                "restaurant name from the options listed, "
+                "or type cancel."
+            )
+        }
+
+    # =====================================================
+    # PENDING CART QUANTITY
+    # =====================================================
+
+    if pending_cart_dish_id is not None:
+
+        if query in [
+            "cancel",
+            "cancel it",
+            "stop",
+            "never mind",
+            "nevermind"
+        ]:
+
+            pending_cart_dish_id = None
+            pending_cart_dish_name = None
+
+            return {
+                "message": (
+                    "Okay! I cancelled adding that dish "
+                    "to your cart."
+                )
+            }
+
+        quantity_match = re.fullmatch(
+            r"(?:quantity\s*|qty\s*)?(-?\d+)"
+            r"(?:\s*(?:items?|plates?|orders?))?[!. ]*",
+            query
+        )
+
+        if not quantity_match:
+
+            return {
+                "message": (
+                    f"Please enter a valid quantity for "
+                    f"{pending_cart_dish_name}. "
+                    "Enter a positive whole number, or type cancel."
+                )
+            }
+
+        quantity = int(
+            quantity_match.group(1)
+        )
+
+        if quantity <= 0:
+
+            return {
+                "message": (
+                    "Quantity must be greater than zero. "
+                    "Please enter a positive whole number."
+                )
+            }
+
+        return process_cart_addition(
+            pending_cart_dish_id,
+            pending_cart_dish_name,
+            quantity
+        )
+
+    # =====================================================
+    # ORDER CONFIRMATION
+    # =====================================================
+
     if order_preview_pending:
 
         if negative:
@@ -932,7 +1339,10 @@ def chat_with_twiggy(query: str):
 
             result = confirm_order(True)
 
-            if result.get("second_confirmation_required"):
+            if (
+                isinstance(result, dict)
+                and result.get("second_confirmation_required")
+            ):
 
                 large_order_confirmation_pending = True
 
@@ -998,25 +1408,18 @@ def chat_with_twiggy(query: str):
         or "checkout" in query
     ):
 
-        result = preview_order(view_cart())
+        result = preview_order(
+            view_cart()
+        )
 
         order_preview_pending = bool(
-            result.get("confirmation_required")
+            isinstance(result, dict)
+            and result.get("confirmation_required")
         )
 
         large_order_confirmation_pending = False
 
         return result
-
-    # =====================================================
-    # CANCEL ORDER
-    # =====================================================
-
-    if "cancel order" in query:
-
-        return {
-            "message": "There is no pending order to cancel."
-        }
 
     # =====================================================
     # EXPLICIT CONFIRM ORDER
@@ -1032,9 +1435,15 @@ def chat_with_twiggy(query: str):
     # TRACK ORDER
     # =====================================================
 
-    if re.search(r"\btrack order\b", query):
+    if re.search(
+        r"\btrack order\b",
+        query
+    ):
 
-        match = re.search(r"\d+", query)
+        match = re.search(
+            r"\d+",
+            query
+        )
 
         if not match:
 
@@ -1042,7 +1451,9 @@ def chat_with_twiggy(query: str):
                 "message": "Please provide your order ID."
             }
 
-        return track_order(int(match.group()))
+        return track_order(
+            int(match.group())
+        )
 
     # =====================================================
     # VIEW CART
@@ -1066,16 +1477,23 @@ def chat_with_twiggy(query: str):
     # REMOVE OR UPDATE CART ITEMS
     # =====================================================
 
+    cart_action = re.search(
+        r"\b(remove|delete|update|change|"
+        r"decrease|reduce|increase)\b",
+        query
+    )
+
     cart_modification = bool(
-        re.search(
-            r"\b(remove|delete|update|change|"
-            r"decrease|reduce|increase)\b",
-            query
-        )
+        cart_action
         and (
-            "cart" in query
-            or "from my cart" in query
-            or "from cart" in query
+            re.search(
+                r"\b(cart|from my cart|from cart)\b",
+                query
+            )
+            or re.search(
+                r"\b(quantity|qty)\b|\bto\s+\d+\b",
+                query
+            )
         )
     )
 
@@ -1098,7 +1516,10 @@ def chat_with_twiggy(query: str):
             item.get("quantity", 0)
         )
 
-        item_name = item.get("name", "item")
+        item_name = item.get(
+            "name",
+            "item"
+        )
 
         # REMOVE ONE ITEM
 
@@ -1123,11 +1544,11 @@ def chat_with_twiggy(query: str):
 
             if current_quantity <= 1:
 
-                result = remove_from_cart(item_id)
+                remove_from_cart(item_id)
 
             else:
 
-                result = update_cart_quantity(
+                update_cart_quantity(
                     item_id,
                     current_quantity - 1
                 )
@@ -1141,7 +1562,7 @@ def chat_with_twiggy(query: str):
 
         if remove_all:
 
-            result = remove_from_cart(item_id)
+            remove_from_cart(item_id)
 
             return {
                 "message": (
@@ -1150,10 +1571,11 @@ def chat_with_twiggy(query: str):
                 "cart": view_cart()
             }
 
-        # SET QUANTITY
+        # EXTRACT UPDATED QUANTITY
 
         quantity_match = re.search(
-            r"\b(?:to|quantity)\s+(\d+)\b",
+            r"\b(?:quantity|qty)\s*(?:to\s*)?(-?\d+)\b"
+            r"|\bto\s+(-?\d+)\b",
             query
         )
 
@@ -1161,6 +1583,7 @@ def chat_with_twiggy(query: str):
 
             new_quantity = int(
                 quantity_match.group(1)
+                or quantity_match.group(2)
             )
 
             if new_quantity <= 0:
@@ -1172,7 +1595,7 @@ def chat_with_twiggy(query: str):
                     )
                 }
 
-            result = update_cart_quantity(
+            update_cart_quantity(
                 item_id,
                 new_quantity
             )
@@ -1185,13 +1608,13 @@ def chat_with_twiggy(query: str):
                 "cart": view_cart()
             }
 
-        # INCREASE OR DECREASE BY ONE
+        # INCREASE QUANTITY
 
-        if re.search(r"\b(increase)\b", query):
+        if re.search(r"\bincrease\b", query):
 
             new_quantity = current_quantity + 1
 
-            result = update_cart_quantity(
+            update_cart_quantity(
                 item_id,
                 new_quantity
             )
@@ -1204,15 +1627,20 @@ def chat_with_twiggy(query: str):
                 "cart": view_cart()
             }
 
-        if re.search(r"\b(decrease|reduce)\b", query):
+        # DECREASE QUANTITY
+
+        if re.search(
+            r"\b(decrease|reduce)\b",
+            query
+        ):
 
             if current_quantity <= 1:
 
-                result = remove_from_cart(item_id)
+                remove_from_cart(item_id)
 
             else:
 
-                result = update_cart_quantity(
+                update_cart_quantity(
                     item_id,
                     current_quantity - 1
                 )
@@ -1243,21 +1671,49 @@ def chat_with_twiggy(query: str):
 
         dish, alternatives = find_dish_by_name(query)
 
+        # MULTIPLE MATCHES
+
         if dish is None:
 
             if alternatives:
 
-                options = [
-                    f"{item['name']} from "
-                    f"{item.get('restaurant_name', 'Unknown restaurant')} "
-                    f"({item.get('city', 'Unknown city')})"
-                    for item in alternatives
-                ]
+                pending_cart_alternatives = alternatives
+
+                pending_cart_dish_id = None
+                pending_cart_dish_name = None
+
+                unique_options = {}
+
+                for item in alternatives:
+
+                    key = (
+                        normalize_name(item.get("name")),
+                        normalize_name(get_restaurant_name(item)),
+                        canonical_city(item.get("city", ""))
+                    )
+
+                    unique_options[key] = item
+
+                options = []
+
+                for item in unique_options.values():
+
+                    restaurant_name = (
+                        get_restaurant_name(item)
+                        or "Unknown restaurant"
+                    )
+
+                    options.append(
+                        f"{item.get('name', 'Unknown dish')} from "
+                        f"{restaurant_name} "
+                        f"({item.get('city', 'Unknown city')})"
+                    )
 
                 return {
                     "message": (
                         "I found multiple dishes. Please specify "
-                        "the restaurant:\n" + "\n".join(options)
+                        "the restaurant:\n"
+                        + "\n".join(options)
                     )
                 }
 
@@ -1268,27 +1724,18 @@ def chat_with_twiggy(query: str):
                 )
             }
 
-        remaining_query = re.sub(
-            re.escape(dish["name"]),
-            " ",
-            query,
-            count=1,
-            flags=re.IGNORECASE
-        )
+        # EXTRACT ONLY EXPLICIT QUANTITY
 
-        quantity_match = re.search(
-            r"\b(\d+)\b",
-            remaining_query
-        )
+        quantity = extract_explicit_quantity(query)
 
-        if quantity_match:
-
-            quantity = int(quantity_match.group(1))
+        if quantity is not None:
 
             if quantity <= 0:
 
                 return {
-                    "message": "Quantity must be greater than zero."
+                    "message": (
+                        "Quantity must be greater than zero."
+                    )
                 }
 
             return process_cart_addition(
@@ -1296,6 +1743,8 @@ def chat_with_twiggy(query: str):
                 dish["name"],
                 quantity
             )
+
+        # ASK FOR QUANTITY
 
         pending_cart_dish_id = dish["id"]
         pending_cart_dish_name = dish["name"]
@@ -1312,8 +1761,12 @@ def chat_with_twiggy(query: str):
     # =====================================================
 
     if query in [
-        "hi", "hello", "hey", "hii",
-        "good morning", "good evening",
+        "hi",
+        "hello",
+        "hey",
+        "hii",
+        "good morning",
+        "good evening",
         "good afternoon"
     ]:
 
@@ -1328,7 +1781,10 @@ def chat_with_twiggy(query: str):
     # HELP
     # =====================================================
 
-    if re.search(r"\bhelp\b", query):
+    if re.search(
+        r"\bhelp\b",
+        query
+    ):
 
         return {
             "message": (
@@ -1340,8 +1796,10 @@ def chat_with_twiggy(query: str):
                 "5. Check listed allergen information.\n"
                 "6. Add food to your cart.\n"
                 "7. Remove items and update quantities.\n"
-                "8. Preview and confirm orders.\n"
-                "9. Track orders and view order history."
+                "8. Clear your entire cart.\n"
+                "9. Preview and confirm orders.\n"
+                "10. Track orders and view order history.\n"
+                "11. Cancel eligible orders."
             )
         }
 
@@ -1367,7 +1825,10 @@ def chat_with_twiggy(query: str):
     # RESTAURANT RECOMMENDATIONS
     # =====================================================
 
-    if re.search(r"\b(restaurants?|places)\b", query):
+    if re.search(
+        r"\b(restaurants?|places)\b",
+        query
+    ):
 
         results = recommend_food(query)
 
@@ -1410,7 +1871,10 @@ def chat_with_twiggy(query: str):
             r"^(find|search for|look for)\s+.+",
             query
         )
-        and not re.search(r"\brestaurants?\b", query)
+        and not re.search(
+            r"\brestaurants?\b",
+            query
+        )
     )
 
     # =====================================================

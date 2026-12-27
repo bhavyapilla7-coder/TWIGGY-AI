@@ -188,7 +188,74 @@ def track_order(order_id: int):
 
     finally:
         connection.close()
+def cancel_order(order_id: int):
 
+    connection = get_connection()
+    cursor = connection.cursor()
+
+    try:
+        cursor.execute(
+            "SELECT status FROM orders WHERE order_id = ?",
+            (order_id,)
+        )
+
+        order = cursor.fetchone()
+
+        if order is None:
+            return {
+                "message": "Order not found."
+            }
+
+        current_status = order["status"]
+
+        # Only newly placed orders can be cancelled.
+        if current_status != "Order placed":
+            return {
+                "message": (
+                    "This order cannot be cancelled because "
+                    f"its current status is '{current_status}'."
+                ),
+                "order_id": order_id,
+                "status": current_status
+            }
+
+        # Update only if the order is still awaiting preparation.
+        cursor.execute("""
+            UPDATE orders
+            SET status = ?
+            WHERE order_id = ?
+            AND status = ?
+        """, (
+            "Cancelled",
+            order_id,
+            "Order placed"
+        ))
+
+        if cursor.rowcount == 0:
+            connection.rollback()
+
+            return {
+                "message": "Unable to cancel this order. Please check its status."
+            }
+
+        connection.commit()
+
+        return {
+            "message": "Your order has been cancelled successfully!",
+            "order_id": order_id,
+            "status": "Cancelled"
+        }
+
+    except sqlite3.Error:
+
+        connection.rollback()
+
+        return {
+            "message": "A database error occurred while cancelling the order."
+        }
+
+    finally:
+        connection.close()
 
 def update_order_status(order_id: int, new_status: str):
 
