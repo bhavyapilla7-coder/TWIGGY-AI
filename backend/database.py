@@ -134,6 +134,71 @@ def initialize_database():
             )
         """)
 
+                # USERS TABLE
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS users (
+                user_id TEXT PRIMARY KEY,
+                token_hash TEXT NOT NULL UNIQUE,
+                diet TEXT NOT NULL,
+                allergens TEXT NOT NULL DEFAULT '[]',
+                city TEXT NOT NULL,
+                budget REAL NOT NULL,
+                created_at TEXT NOT NULL
+            )
+        """)
+
+        # MIGRATE EXISTING ORDERS TABLE
+        order_columns = [
+            row["name"]
+            for row in cursor.execute(
+                "PRAGMA table_info(orders)"
+            ).fetchall()
+        ]
+
+        if "user_id" not in order_columns:
+            cursor.execute("""
+                ALTER TABLE orders
+                ADD COLUMN user_id TEXT REFERENCES users(user_id)
+            """)
+
+        # MIGRATE EXISTING CART TABLE
+        cart_columns = [
+            row["name"]
+            for row in cursor.execute(
+                "PRAGMA table_info(cart_items)"
+            ).fetchall()
+        ]
+
+        if "user_id" not in cart_columns:
+            cursor.execute("""
+                ALTER TABLE cart_items
+                ADD COLUMN user_id TEXT REFERENCES users(user_id)
+            """)
+
+        # INDEXES FOR USER-SCOPED DATA
+        cursor.execute("""
+            CREATE INDEX IF NOT EXISTS idx_orders_user
+            ON orders(user_id)
+        """)
+
+        cursor.execute("""
+            CREATE INDEX IF NOT EXISTS idx_cart_user
+            ON cart_items(user_id)
+        """)
+
+        # ORDER PREVIEWS TABLE
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS order_previews (
+                confirmation_id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                cart_snapshot TEXT NOT NULL,
+                total REAL NOT NULL,
+                expires_at TEXT NOT NULL,
+                used_at TEXT DEFAULT NULL,
+                FOREIGN KEY (user_id) REFERENCES users(user_id)
+            )
+        """)
+
         # INSERT OFFICIAL RESTAURANTS
         for restaurant in restaurants:
 

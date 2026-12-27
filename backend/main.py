@@ -1,4 +1,6 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel, Field
+from backend.auth import create_user
 from fastapi.middleware.cors import CORSMiddleware
 import os
 
@@ -23,6 +25,7 @@ from backend.agent import recommend_food
 from backend.dish_agent import recommend_dishes
 from backend.database import initialize_database, get_connection
 from backend.chat_agent import chat_with_twiggy
+from backend.mcp_server import mcp
 
 
 app = FastAPI(
@@ -62,6 +65,29 @@ def home():
 @app.get("/health", tags=["General"])
 def health():
     return {"status": "healthy"}
+
+class EvalProfile(BaseModel):
+    diet: str
+    allergens: list[str] = []
+    city: str
+    budget: float = Field(gt=0)
+
+
+@app.post("/api/eval/token", tags=["Authentication"])
+def create_eval_token(profile: EvalProfile):
+
+    try:
+        token = create_user(profile.model_dump())
+
+        return {
+            "token": token
+        }
+
+    except ValueError as error:
+        raise HTTPException(
+            status_code=400,
+            detail=str(error)
+        )
 
 
 @app.get("/restaurants", tags=["Restaurants"])
@@ -236,3 +262,17 @@ def dish_recommendation(query: str):
 @app.get("/chat", tags=["AI Chat"])
 def chat(query: str):
     return chat_with_twiggy(query)
+
+# Mount authenticated MCP server
+app.mount("/", mcp.streamable_http_app())
+from contextlib import asynccontextmanager
+
+original_lifespan = app.router.lifespan_context
+
+@asynccontextmanager
+async def combined_lifespan(app):
+    async with original_lifespan(app):
+        async with mcp.session_manager.run():
+            yield
+
+app.router.lifespan_context = combined_lifespan
