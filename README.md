@@ -23,6 +23,9 @@ It combines AI-powered recommendations, conversational interactions, and food-or
 - Explicit order confirmation.
 - Order cancellation.
 - Order history and tracking.
+- Order cancellation with explicit user confirmation.
+- Order status progression validation.
+- Invalid status transition prevention.
 
 ### 🛡️ Safety
 - Allergen information warnings.
