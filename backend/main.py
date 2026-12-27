@@ -1,5 +1,6 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+import os
 
 from backend.cart import (
     add_to_cart,
@@ -31,9 +32,14 @@ app = FastAPI(
 )
 
 
+frontend_origins = os.getenv(
+    "FRONTEND_URL",
+    "http://localhost:5173"
+).split(",")
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173"],
+    allow_origins=[origin.strip() for origin in frontend_origins],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

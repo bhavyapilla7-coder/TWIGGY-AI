@@ -1,6 +1,9 @@
 import './App.css'
 import { useEffect, useState } from 'react'
 
+const API_BASE_URL =
+  import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000'
+
 function App() {
   const [restaurants, setRestaurants] = useState([])
   const [loading, setLoading] = useState(true)
@@ -25,8 +28,13 @@ function App() {
 
   // Fetch restaurants
   useEffect(() => {
-    fetch('http://127.0.0.1:8000/restaurants')
-      .then(response => response.json())
+    fetch(`${API_BASE_URL}/restaurants`)
+      .then(response => {
+        if (!response.ok) {
+          throw new Error('Could not fetch restaurants')
+        }
+        return response.json()
+      })
       .then(data => {
         setRestaurants(data)
         setLoading(false)
@@ -44,8 +52,12 @@ function App() {
 
     try {
       const response = await fetch(
-        `http://127.0.0.1:8000/restaurants/${restaurant.id}/menu`
+        `${API_BASE_URL}/restaurants/${restaurant.id}/menu`
       )
+
+      if (!response.ok) {
+        throw new Error('Could not fetch menu')
+      }
 
       const data = await response.json()
       setMenu(data)
@@ -59,13 +71,18 @@ function App() {
   const addToCart = async (dish) => {
     try {
       const response = await fetch(
-        `http://127.0.0.1:8000/cart/add?item_id=${dish.id}&quantity=1`,
+        `${API_BASE_URL}/cart/add?item_id=${dish.id}&quantity=1`,
         {
           method: 'POST'
         }
       )
 
       const data = await response.text()
+
+      if (!response.ok) {
+        throw new Error(data)
+      }
+
       alert(data)
 
     } catch (error) {
@@ -77,7 +94,12 @@ function App() {
   // Fetch cart
   const fetchCart = async () => {
     try {
-      const response = await fetch('http://127.0.0.1:8000/cart')
+      const response = await fetch(`${API_BASE_URL}/cart`)
+
+      if (!response.ok) {
+        throw new Error('Could not fetch cart')
+      }
+
       const data = await response.json()
 
       setCart(data)
@@ -92,13 +114,18 @@ function App() {
   const removeFromCart = async (itemId) => {
     try {
       const response = await fetch(
-        `http://127.0.0.1:8000/cart/remove/${itemId}`,
+        `${API_BASE_URL}/cart/remove/${itemId}`,
         {
           method: 'DELETE'
         }
       )
 
       const data = await response.text()
+
+      if (!response.ok) {
+        throw new Error(data)
+      }
+
       alert(data)
 
       fetchCart()
@@ -112,13 +139,18 @@ function App() {
   const updateQuantity = async (itemId, quantity) => {
     try {
       const response = await fetch(
-        `http://127.0.0.1:8000/cart/update/${itemId}?quantity=${quantity}`,
+        `${API_BASE_URL}/cart/update/${itemId}?quantity=${quantity}`,
         {
           method: 'PUT'
         }
       )
 
       const data = await response.text()
+
+      if (!response.ok) {
+        throw new Error(data)
+      }
+
       console.log(data)
 
       fetchCart()
@@ -132,8 +164,12 @@ function App() {
   const previewOrder = async () => {
     try {
       const response = await fetch(
-        'http://127.0.0.1:8000/orders/preview'
+        `${API_BASE_URL}/orders/preview`
       )
+
+      if (!response.ok) {
+        throw new Error('Could not preview order')
+      }
 
       const data = await response.json()
 
@@ -158,7 +194,7 @@ function App() {
 
     try {
       const response = await fetch(
-        'http://127.0.0.1:8000/orders/confirm?confirmed=true',
+        `${API_BASE_URL}/orders/confirm?confirmed=true`,
         {
           method: 'POST'
         }
@@ -169,8 +205,12 @@ function App() {
       }
 
       const ordersResponse = await fetch(
-        'http://127.0.0.1:8000/orders'
+        `${API_BASE_URL}/orders`
       )
+
+      if (!ordersResponse.ok) {
+        throw new Error('Could not fetch orders')
+      }
 
       const orders = await ordersResponse.json()
       const latestOrder = orders[orders.length - 1]
@@ -189,7 +229,7 @@ function App() {
   const trackOrder = async (orderId) => {
     try {
       const response = await fetch(
-        `http://127.0.0.1:8000/orders/${orderId}/track`
+        `${API_BASE_URL}/orders/${orderId}/track`
       )
 
       if (!response.ok) {
@@ -214,7 +254,7 @@ function App() {
 
       try {
         const response = await fetch(
-          `http://127.0.0.1:8000/orders/${orderSuccess.order_id}/track`
+          `${API_BASE_URL}/orders/${orderSuccess.order_id}/track`
         )
 
         if (!response.ok) {
@@ -253,7 +293,7 @@ function App() {
 
     try {
       const response = await fetch(
-        `http://127.0.0.1:8000/chat?query=${encodeURIComponent(message)}`
+        `${API_BASE_URL}/chat?query=${encodeURIComponent(message)}`
       )
 
       if (!response.ok) {
@@ -319,17 +359,17 @@ function App() {
 
             const veganStatus =
               item.vegan_verified === 1
-              ? 'Verified'
-              : item.vegan_verified === 0
-              ? 'Not vegan'
-              : 'Not verified'
+                ? 'Verified'
+                : item.vegan_verified === 0
+                ? 'Not vegan'
+                : 'Not verified'
 
             const jainStatus =
-               item.jain_friendly === 1
-               ? 'Yes'
-               : item.jain_friendly === 0
-               ? 'No'
-               : 'Not verified'
+              item.jain_friendly === 1
+                ? 'Yes'
+                : item.jain_friendly === 0
+                ? 'No'
+                : 'Not verified'
 
             const ingredients =
               Array.isArray(item.ingredients)
@@ -424,7 +464,14 @@ function App() {
             Let AI find the perfect food for you!
           </p>
 
-          <button className="explore-button">
+          <button
+            className="explore-button"
+            onClick={() => {
+              document.getElementById('restaurants')?.scrollIntoView({
+                behavior: 'smooth'
+              })
+            }}
+          >
             Explore Food 🍽️
           </button>
         </div>

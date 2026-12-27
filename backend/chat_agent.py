@@ -1,5 +1,10 @@
 import re
-import ollama
+import os
+
+from dotenv import load_dotenv
+from groq import Groq
+
+load_dotenv()
 
 from backend.agent import recommend_food
 from backend.dish_agent import recommend_dishes
@@ -1917,14 +1922,20 @@ def chat_with_twiggy(query: str):
             followup=followup and not new_search
         )
 
-    # =====================================================
-    # OLLAMA AI RESPONSES
+        # =====================================================
+    # GROQ AI RESPONSES
     # =====================================================
 
     try:
+        api_key = os.getenv("GROQ_API_KEY")
 
-        response = ollama.chat(
-            model="llama3.2:3b",
+        if not api_key:
+            raise ValueError("GROQ_API_KEY is missing!")
+
+        client = Groq(api_key=api_key)
+
+        response = client.chat.completions.create(
+            model="openai/gpt-oss-20b",
             messages=[
                 {
                     "role": "system",
@@ -1950,12 +1961,11 @@ def chat_with_twiggy(query: str):
         )
 
         return {
-            "message": response["message"]["content"]
+            "message": response.choices[0].message.content
         }
 
     except Exception as error:
-
-        print("Ollama error:", error)
+        print("Groq error:", error)
 
         return {
             "message": (
